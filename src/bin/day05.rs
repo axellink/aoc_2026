@@ -1,127 +1,88 @@
-use regex::Regex;
 use std::{collections::HashSet, fs};
 
 const INPUT_FILE: &str = "inputs/day05.txt";
 
 #[derive(PartialEq, Debug, Clone, Copy)]
-enum OpType {
-    Append,
-    Mult,
-    Div,
-    Replace,
+enum Op {
+    Append(usize),
+    Mult(usize),
+    Div(usize),
+    Replace(usize, usize),
     Oct,
     Bksp,
 }
 
-#[derive(PartialEq, Debug, Clone, Copy)]
-struct Op {
-    a: usize,
-    b: usize,
-    op: OpType,
-}
-
 impl Op {
     fn apply(&self, num: usize) -> usize {
-        match self.op {
-            OpType::Append => num * 10 + self.a,
-            OpType::Mult => num * self.a,
-            OpType::Div => num / self.a,
-            OpType::Replace => num
+        match self {
+            Op::Append(a) => num * 10 + a,
+            Op::Mult(a) => num * a,
+            Op::Div(a) => num / a,
+            Op::Replace(a, b) => num
                 .to_string()
-                .replace(&self.a.to_string(), &self.b.to_string())
+                .replace(&a.to_string(), &b.to_string())
                 .parse()
                 .unwrap(),
-            OpType::Oct => format!("{num:o}").parse().unwrap(),
-            OpType::Bksp => num / 10,
+            Op::Oct => format!("{num:o}").parse().unwrap(),
+            Op::Bksp => num / 10,
         }
     }
 }
 
 fn parse(op: &str) -> Op {
-    let re_append = Regex::new("\\[(\\d)\\]").unwrap();
-    let re_mult = Regex::new("\\[\\*(\\d)\\]").unwrap();
-    let re_div = Regex::new("\\[/(\\d)\\]").unwrap();
-    let re_replace = Regex::new("\\[(\\d)->(\\d)\\]").unwrap();
-    let re_oct = Regex::new("\\[oct\\]").unwrap();
-    let re_bksp = Regex::new("\\[bksp\\]").unwrap();
-
-    if let Some(x) = re_append.captures(op) {
-        let parsed_x: &usize = &x[1].parse().unwrap();
-        Op {
-            a: *parsed_x,
-            b: 0,
-            op: OpType::Append,
-        }
-    } else if let Some(x) = re_mult.captures(op) {
-        let parsed_x: &usize = &x[1].parse().unwrap();
-        Op {
-            a: *parsed_x,
-            b: 0,
-            op: OpType::Mult,
-        }
-    } else if let Some(x) = re_div.captures(op) {
-        let parsed_x: &usize = &x[1].parse().unwrap();
-        Op {
-            a: *parsed_x,
-            b: 0,
-            op: OpType::Div,
-        }
-    } else if let Some(x) = re_replace.captures(op) {
-        let parsed_a: &usize = &x[1].parse().unwrap();
-        let parsed_b: &usize = &x[2].parse().unwrap();
-        Op {
-            a: *parsed_a,
-            b: *parsed_b,
-            op: OpType::Replace,
-        }
-    } else if re_oct.find(op).is_some() {
-        Op {
-            a: 0,
-            b: 0,
-            op: OpType::Oct,
-        }
-    } else if re_bksp.find(op).is_some() {
-        Op {
-            a: 0,
-            b: 0,
-            op: OpType::Bksp,
-        }
+    let o = op.strip_prefix('[').unwrap().strip_suffix(']').unwrap();
+    if o == "bksp" {
+        Op::Bksp
+    } else if o == "oct" {
+        Op::Oct
+    } else if let Some(n) = o.strip_prefix('*') {
+        Op::Mult(n.parse().unwrap())
+    } else if let Some(n) = o.strip_prefix('/') {
+        Op::Div(n.parse().unwrap())
+    } else if let Some((n, m)) = o.split_once("->") {
+        Op::Replace(n.parse().unwrap(), m.parse().unwrap())
     } else {
-        panic!()
+        Op::Append(o.parse().unwrap())
     }
 }
 
 fn parse_all(input: &str) -> Vec<Op> {
-    input.split(' ').map(parse).collect()
+    input.split_whitespace().map(parse).collect()
 }
 
-fn iterative_combinate(ops: &[Op], max_depth: isize, limit: usize) -> HashSet<usize> {
-    let mut cur_depth: isize = 0;
-    let mut old_num: HashSet<usize> = HashSet::new();
-    let mut new_num: HashSet<usize> = HashSet::from([0]);
-    while max_depth < 0 || cur_depth < max_depth {
-        new_num = new_num
+fn iterative_combinate(
+    ops: &[Op],
+    max_depth: Option<usize>,
+    limit: Option<usize>,
+) -> HashSet<usize> {
+    let mut cur_depth = 0;
+    let mut visited: HashSet<usize> = HashSet::from([0]);
+    let mut frontier: HashSet<usize> = HashSet::from([0]);
+    while max_depth.is_none_or(|n| cur_depth < n) {
+        frontier = frontier
             .iter()
             .flat_map(|&num| ops.iter().map(move |&op| op.apply(num)))
-            .filter(|num| *num < limit && !old_num.contains(num))
+            .filter(|num| limit.is_none_or(|n| *num < n) && !visited.contains(num))
             .collect();
-        if new_num.is_empty() {
+        if frontier.is_empty() {
             break;
         }
         cur_depth += 1;
-        old_num.extend(new_num.clone());
+        visited.extend(&frontier);
     }
-    old_num
+    visited
 }
 
 fn solve1(input: &str) -> usize {
     let ops = parse_all(input);
-    iterative_combinate(&ops, 3, 10000).into_iter().sum()
+    iterative_combinate(&ops, Some(3), None).into_iter().sum()
 }
 
 fn solve2(input: &str) -> usize {
     let ops = parse_all(input);
-    iterative_combinate(&ops, -1, 10000).into_iter().sum()
+    iterative_combinate(&ops, None, Some(10000))
+        .into_iter()
+        .sum()
 }
 
 fn main() -> std::io::Result<()> {
@@ -150,70 +111,28 @@ mod tests {
     #[test]
     fn test_parser() {
         let exemple = parse_all(EXEMPLE1);
-        assert_eq!(
-            *exemple.get(0).unwrap(),
-            Op {
-                a: 9,
-                b: 0,
-                op: OpType::Append
-            }
-        );
-        assert_eq!(
-            *exemple.get(1).unwrap(),
-            Op {
-                a: 9,
-                b: 0,
-                op: OpType::Mult
-            }
-        );
-        assert_eq!(
-            *exemple.get(2).unwrap(),
-            Op {
-                a: 2,
-                b: 0,
-                op: OpType::Div
-            }
-        );
-        assert_eq!(
-            *exemple.get(3).unwrap(),
-            Op {
-                a: 1,
-                b: 9,
-                op: OpType::Replace
-            }
-        );
-        assert_eq!(
-            *exemple.get(4).unwrap(),
-            Op {
-                a: 0,
-                b: 0,
-                op: OpType::Oct
-            }
-        );
-        assert_eq!(
-            *exemple.get(5).unwrap(),
-            Op {
-                a: 0,
-                b: 0,
-                op: OpType::Bksp
-            }
-        );
+        assert_eq!(exemple[0], Op::Append(9));
+        assert_eq!(exemple[1], Op::Mult(9));
+        assert_eq!(exemple[2], Op::Div(2));
+        assert_eq!(exemple[3], Op::Replace(1, 9));
+        assert_eq!(exemple[4], Op::Oct);
+        assert_eq!(exemple[5], Op::Bksp);
     }
 
     #[test]
     fn test_apply() {
         let exemple = parse_all(EXEMPLE1);
-        assert_eq!(exemple.get(0).unwrap().apply(2), 29);
-        assert_eq!(exemple.get(0).unwrap().apply(0), 9);
-        assert_eq!(exemple.get(1).unwrap().apply(2), 18);
-        assert_eq!(exemple.get(1).unwrap().apply(0), 0);
-        assert_eq!(exemple.get(2).unwrap().apply(13), 6);
-        assert_eq!(exemple.get(2).unwrap().apply(0), 0);
-        assert_eq!(exemple.get(3).unwrap().apply(101), 909);
-        assert_eq!(exemple.get(3).unwrap().apply(0), 0);
-        assert_eq!(exemple.get(4).unwrap().apply(123), 173);
-        assert_eq!(exemple.get(4).unwrap().apply(0), 0);
-        assert_eq!(exemple.get(5).unwrap().apply(758), 75);
-        assert_eq!(exemple.get(5).unwrap().apply(0), 0);
+        assert_eq!(exemple[0].apply(2), 29);
+        assert_eq!(exemple[0].apply(0), 9);
+        assert_eq!(exemple[1].apply(2), 18);
+        assert_eq!(exemple[1].apply(0), 0);
+        assert_eq!(exemple[2].apply(13), 6);
+        assert_eq!(exemple[2].apply(0), 0);
+        assert_eq!(exemple[3].apply(101), 909);
+        assert_eq!(exemple[3].apply(0), 0);
+        assert_eq!(exemple[4].apply(123), 173);
+        assert_eq!(exemple[4].apply(0), 0);
+        assert_eq!(exemple[5].apply(758), 75);
+        assert_eq!(exemple[5].apply(0), 0);
     }
 }
