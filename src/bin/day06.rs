@@ -1,181 +1,179 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fmt, fs,
+    ops::{Add, AddAssign, Sub},
 };
 
 const INPUT_FILE: &str = "inputs/day06.txt";
 
-fn parse_input(input: &str) -> (HashMap<usize, HashSet<usize>>, Vec<usize>) {
-    let lines: Vec<&str> = input.lines().collect();
-    let mut points: HashMap<usize, HashSet<usize>> = HashMap::new();
-    let mut corners_candidate = HashSet::new();
+#[derive(PartialEq, Clone, Copy, Eq, Debug)]
+struct Point {
+    x: isize,
+    y: isize,
+}
 
-    for l in lines {
+impl Add for Point {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self {
+            x: self.x + rhs.x,
+            y: self.y + rhs.y,
+        }
+    }
+}
+
+impl Sub for Point {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self {
+            x: self.x - rhs.x,
+            y: self.y - rhs.y,
+        }
+    }
+}
+
+impl AddAssign for Point {
+    fn add_assign(&mut self, rhs: Self) {
+        self.x += rhs.x;
+        self.y += rhs.y;
+    }
+}
+
+impl fmt::Display for Point {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{},{}", self.x, self.y)
+    }
+}
+
+const DOWN: Point = Point { x: 0, y: 1 };
+const RIGHT: Point = Point { x: 1, y: 0 };
+
+fn parse_input(input: &str) -> (HashMap<usize, HashSet<usize>>, usize) {
+    let mut lights: HashMap<usize, HashSet<usize>> = HashMap::new();
+
+    for l in input.lines() {
         let (id_str, connections_str) = l.split_once('-').unwrap();
         let id: usize = id_str.parse().unwrap();
         for connection_str in connections_str.split(',') {
             let connection: usize = connection_str.parse().unwrap();
-            points.entry(id).or_default().insert(connection);
-            points.entry(connection).or_default().insert(id);
-            match points[&id].len() {
-                2 => corners_candidate.insert(id),
-                3 => corners_candidate.remove(&id),
-                _ => true,
-            };
-            match points[&connection].len() {
-                2 => corners_candidate.insert(connection),
-                3 => corners_candidate.remove(&connection),
-                _ => true,
-            };
+            lights.entry(id).or_default().insert(connection);
+            lights.entry(connection).or_default().insert(id);
         }
     }
 
-    if corners_candidate.len() != 4 {
-        panic!("More than 4 corners !")
-    }
+    let corner = lights
+        .iter()
+        .filter(|(_, neighbors)| neighbors.len() == 2)
+        .map(|(id, _)| id)
+        .min()
+        .copied()
+        .expect("No corner found ???");
 
-    (points, corners_candidate.into_iter().collect())
+    (lights, corner)
 }
 
 fn solve1(input: &str) -> usize {
-    let (points, corners) = parse_input(input);
-    let mut corner = corners[0];
-    let mut used_links: Vec<usize> = vec![];
-    for _ in 0..points.len().isqrt() / 2 {
-        used_links = points[&corner]
+    let (lights, mut corner) = parse_input(input);
+    let mut used_lights: Vec<usize> = vec![];
+    for _ in 0..lights.len().isqrt() / 2 {
+        used_lights = lights[&corner]
             .iter()
-            .filter(|&p| !used_links.contains(p))
+            .filter(|&p| !used_lights.contains(p))
             .copied()
             .collect();
-        corner = *points[&used_links[0]]
+        corner = lights[&used_lights[0]]
             .iter()
-            .filter(|&p| points[&used_links[1]].contains(p) && *p != corner)
-            .collect::<Vec<&usize>>()[0];
+            .find(|&p| lights[&used_lights[1]].contains(p) && *p != corner)
+            .copied()
+            .expect("No corner found");
     }
     corner
 }
 
-fn apply_flip_rotate(grid_diff: (isize, isize), flag: usize) -> (isize, isize) {
+fn apply_flip_rotate(grid_diff: Point, flag: usize) -> Point {
     let mut res = grid_diff;
     if flag & 1 == 1 {
         // boolean to invert x and y
-        res = (res.1, res.0);
+        (res.x, res.y) = (res.y, res.x);
     };
     if flag & 2 == 2 {
         // boolean to negate x
-        res = (-res.0, res.1);
+        res.x *= -1;
     };
     if flag & 4 == 4 {
-        //boolean to negate y
-        res = (res.0, -res.1);
+        // boolean to negate y
+        res.y *= -1;
     };
     res
 }
 
-fn solve2(
-    input: &str,
-    coord1: (usize, usize),
-    coord2: (usize, usize),
-    coord3: (usize, usize),
-    id_seek: usize,
-) -> (usize, usize) {
-    let (points, corners) = parse_input(input);
-    let corner = corners[0];
-    let mut used_points: HashSet<usize> = HashSet::new();
-    let side_size = points.len().isqrt();
-    let mut grid: Vec<usize> = vec![0; points.len()];
-    let mut points_to_coord: HashMap<usize, (usize, usize)> = HashMap::new();
+fn solve2(input: &str, references: [Point; 3], target: usize) -> Point {
+    let (lights, corner) = parse_input(input);
+    let side_size = lights.len().isqrt();
+    let mut lights_to_coord: HashMap<usize, Point> = HashMap::new();
 
-    let mut cur_coord = (0, 0);
-    grid[0] = corner;
-    points_to_coord.insert(corner, cur_coord);
-    used_points.insert(corner);
-    let mut next_point = *points[&corner].iter().next().unwrap();
+    let mut used_lights: HashSet<usize> = HashSet::new();
+    let mut cur_line: Vec<usize> = vec![corner];
+    let mut cur_point = Point { x: 0, y: 0 };
+    lights_to_coord.insert(corner, cur_point);
+    used_lights.insert(corner);
+    cur_point += RIGHT;
+    let mut next_light = *lights[&corner].iter().next().unwrap();
     for _ in 1..side_size {
-        cur_coord.0 += 1;
-        grid[cur_coord.1 * side_size + cur_coord.0] = next_point;
-        points_to_coord.insert(next_point, cur_coord);
-        used_points.insert(next_point);
-        next_point = points[&next_point]
+        lights_to_coord.insert(next_light, cur_point);
+        used_lights.insert(next_light);
+        cur_line.push(next_light);
+        next_light = lights[&next_light]
             .iter()
-            .filter(|&p| !used_points.contains(p) && points[p].len() < 4)
+            .find(|&p| !used_lights.contains(p) && lights[p].len() < 4)
             .copied()
-            .collect::<Vec<usize>>()[0];
+            .expect("No next light found");
+        cur_point += RIGHT;
     } // first line done
 
-    for line in 1..side_size {
-        cur_coord.1 += 1;
-        for _ in 0..side_size - 1 {
-            grid[cur_coord.1 * side_size + cur_coord.0] = next_point;
-            points_to_coord.insert(next_point, cur_coord);
-            let tmp = next_point;
-            next_point = points[&tmp]
+    for _ in 1..side_size {
+        let mut next_line = Vec::with_capacity(side_size);
+        for &id in &cur_line {
+            let new_light = lights[&id]
                 .iter()
-                .filter(|&p| {
-                    !used_points.contains(p) && points[p].iter().any(|q| used_points.contains(q))
-                })
+                .find(|&p| !used_lights.contains(p))
                 .copied()
-                .collect::<Vec<usize>>()[0];
-            used_points.insert(tmp);
-            match line % 2 {
-                0 => cur_coord.0 += 1,
-                1 => cur_coord.0 -= 1,
-                _ => unreachable!(),
-            };
+                .expect("No next light found");
+            used_lights.insert(new_light);
+            next_line.push(new_light);
+            lights_to_coord.insert(new_light, lights_to_coord[&id] + DOWN);
         }
-        grid[cur_coord.1 * side_size + cur_coord.0] = next_point;
-        points_to_coord.insert(next_point, cur_coord);
-        used_points.insert(next_point);
-        if line != side_size - 1 {
-            next_point = points[&next_point]
-                .iter()
-                .filter(|&p| !used_points.contains(p))
-                .copied()
-                .collect::<Vec<usize>>()[0];
-        } // on last line, this is the last point, so no next available
+        cur_line = next_line;
     }
 
-    let grid_diff_1_2 = (
-        points_to_coord[&2].0 as isize - points_to_coord[&1].0 as isize,
-        points_to_coord[&2].1 as isize - points_to_coord[&1].1 as isize,
-    );
-    let grid_diff_1_3 = (
-        points_to_coord[&3].0 as isize - points_to_coord[&1].0 as isize,
-        points_to_coord[&3].1 as isize - points_to_coord[&1].1 as isize,
-    );
-    let grid_diff_1_seek = (
-        points_to_coord[&id_seek].0 as isize - points_to_coord[&1].0 as isize,
-        points_to_coord[&id_seek].1 as isize - points_to_coord[&1].1 as isize,
-    );
+    let grid_diff_1_2 = lights_to_coord[&2] - lights_to_coord[&1];
+    let grid_diff_1_3 = lights_to_coord[&3] - lights_to_coord[&1];
+    let grid_diff_1_target = lights_to_coord[&target] - lights_to_coord[&1];
 
-    let rotate_flip = (0..8_usize)
-        .into_iter()
+    let rotate_flip = (0..8)
         .find(|&i| {
-            let tmp_grid_diff_1_2 = apply_flip_rotate(grid_diff_1_2, i);
-            let tmp_grid_diff_1_3 = apply_flip_rotate(grid_diff_1_3, i);
-            (
-                coord1.0.strict_add_signed(tmp_grid_diff_1_2.0),
-                coord1.1.strict_add_signed(tmp_grid_diff_1_2.1),
-            ) == (coord2)
-                && (
-                    coord1.0.strict_add_signed(tmp_grid_diff_1_3.0),
-                    coord1.1.strict_add_signed(tmp_grid_diff_1_3.1),
-                ) == (coord3)
+            let rot_grid_diff_1_2 = apply_flip_rotate(grid_diff_1_2, i);
+            let rot_grid_diff_1_3 = apply_flip_rotate(grid_diff_1_3, i);
+            references[0] + rot_grid_diff_1_2 == references[1]
+                && references[0] + rot_grid_diff_1_3 == references[2]
         })
-        .unwrap();
+        .expect("No orientation match");
 
-    let tmp_griff_1_seek = apply_flip_rotate(grid_diff_1_seek, rotate_flip);
-    (
-        coord1.0.strict_add_signed(tmp_griff_1_seek.0),
-        coord1.1.strict_add_signed(tmp_griff_1_seek.1),
-    )
+    let rot_grid_diff_1_target = apply_flip_rotate(grid_diff_1_target, rotate_flip);
+    references[0] + rot_grid_diff_1_target
 }
 
 fn main() -> std::io::Result<()> {
     let content = fs::read_to_string(INPUT_FILE)?;
     println!("{}", solve1(&content));
-    let (x, y) = solve2(&content, (47, 30), (29, 59), (56, 35), 2026);
-    println!("{x},{y}");
+    let references = [
+        Point { x: 47, y: 30 },
+        Point { x: 29, y: 59 },
+        Point { x: 56, y: 35 },
+    ];
+    println!("{}", solve2(&content, references, 2026));
     Ok(())
 }
 
@@ -226,7 +224,19 @@ mod tests {
 
     #[test]
     fn solve2_example() {
-        assert_eq!(solve2(EXEMPLE1, (11, 20), (10, 22), (12, 20), 7), (12, 22));
-        assert_eq!(solve2(EXEMPLE2, (10, 15), (10, 16), (9, 16), 9), (9, 18));
+        let references1 = [
+            Point { x: 11, y: 20 },
+            Point { x: 10, y: 22 },
+            Point { x: 12, y: 20 },
+        ];
+        let res1 = Point { x: 12, y: 22 };
+        let references2 = [
+            Point { x: 10, y: 15 },
+            Point { x: 10, y: 16 },
+            Point { x: 9, y: 16 },
+        ];
+        let res2 = Point { x: 9, y: 18 };
+        assert_eq!(solve2(EXEMPLE1, references1, 7), res1);
+        assert_eq!(solve2(EXEMPLE2, references2, 9), res2);
     }
 }
